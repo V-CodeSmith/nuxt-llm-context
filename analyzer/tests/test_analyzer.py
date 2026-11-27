@@ -187,6 +187,48 @@ class CliTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertTrue(os.path.isfile(os.path.join(tmp, "llms.txt")))
 
+    def test_empty_include_uses_code_defaults(self):
+        request = {"root": FIXTURE, "include": [], "exclude": []}
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ANALYZER_DIR, "main.py")],
+            input=json.dumps(request),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        payload = json.loads(proc.stdout)
+        paths = {f["path"] for f in payload["files"]}
+        self.assertNotIn("README.md", paths, "markdown must not enter an unfiltered scan")
+        self.assertNotIn("package.json", paths)
+        self.assertEqual(payload["stats"]["fileCount"], 11)
+
+    def test_include_matching_nothing_is_an_error(self):
+        request = {"root": FIXTURE, "include": ["nope/**"]}
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ANALYZER_DIR, "main.py")],
+            input=json.dumps(request),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc.returncode, 1)
+        payload = json.loads(proc.stdout)
+        self.assertFalse(payload["ok"])
+        self.assertIn("matched no files", payload["error"])
+
+    def test_budget_is_actually_met(self):
+        request = {"root": FIXTURE, "maxTokens": 300}
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ANALYZER_DIR, "main.py")],
+            input=json.dumps(request),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        payload = json.loads(proc.stdout)
+        self.assertLessEqual(payload["tokenEstimate"], 300)
+        self.assertNotIn("## Component / composable usage\n\n\n", payload["llmsTxt"])
+
     def test_token_budget_respected(self):
         from report import ReportOptions, estimate_tokens, render_llms
 

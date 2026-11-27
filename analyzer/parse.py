@@ -98,7 +98,12 @@ def top_segment(rel: str) -> str:
 
 def is_config_file(rel: str) -> bool:
     name = os.path.basename(rel)
-    return bool(re.match(r"^nuxt\.config\.(ts|js|mjs|mts)$", name)) or rel == "app.config.ts"
+    return bool(re.match(r"^nuxt\.config\.(ts|js|mjs|mts)$", name)) or name == "app.config.ts"
+
+
+# Files Nuxt loads by itself: no import statement ever points at them, so they
+# must be treated as entry points instead of unreferenced code.
+ENTRY_FILES = {"app.vue", "app.ts", "app.js", "error.vue"}
 
 
 def is_server_file(rel: str) -> bool:

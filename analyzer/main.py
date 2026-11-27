@@ -79,7 +79,9 @@ def normalize_request(raw: Any) -> Dict[str, Any]:
     if not os.path.isdir(root):
         raise AnalyzerError(f"root directory does not exist: {root}")
 
-    include = _as_list(raw.get("include"), DEFAULT_INCLUDE)
+    # An empty include list means "use the defaults": returning [] here would
+    # silently widen the scan to README/JSON/CSS files.
+    include = _as_list(raw.get("include")) or list(DEFAULT_INCLUDE)
     exclude = _as_list(raw.get("exclude"))
     return {
         "root": root,
@@ -127,6 +129,13 @@ def run(request: Dict[str, Any]) -> Dict[str, Any]:
     if not files:
         raise AnalyzerError(
             "no source files matched. Check `include` / `exclude` in llms.config.ts."
+        )
+    always_named = {"nuxt.config.ts", "nuxt.config.js", "nuxt.config.mjs", "nuxt.config.mts"}
+    explicit_include = bool(_as_list(request.get("include")))
+    if explicit_include and all(os.path.basename(f.rel) in always_named for f in files):
+        raise AnalyzerError(
+            "includePatterns matched no files (only nuxt.config was kept). "
+            f"Patterns: {', '.join(request['include'])}"
         )
     log(f"nuxt-llm-context: analysing {len(files)} files")
 

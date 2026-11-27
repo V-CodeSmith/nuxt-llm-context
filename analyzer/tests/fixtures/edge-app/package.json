@@ -1,0 +1,8 @@
+{
+  "name": "fixture-edge-app",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "nuxt": "^4.0.0"
+  }
+}

@@ -24,6 +24,7 @@ ROLE_HINTS = {
     "api": "Nitro API route",
     "config": "project config",
     "entry": "application entry",
+    "error": "error page",
     "module": "local Nuxt module",
     "shared": "shared code",
 }
@@ -48,6 +49,8 @@ class ReportOptions:
     route_list: bool = True
     dead_code: bool = True
     token_estimate: bool = True
+    conventions: bool = True
+    ignore_list: bool = True
 
 
 def estimate_tokens(text: str) -> int:
@@ -127,14 +130,18 @@ def build_summary(result: AnalysisResult, override: Optional[str]) -> str:
     if stats.get("hasI18n"):
         bits.append("i18n")
     parts = [f"{', '.join(bits)} project"]
-    parts.append(f"{stats.get('fileCount', 0)} source files")
+    parts.append(_plural(int(stats.get('fileCount') or 0), "source file"))
     if stats.get("components"):
-        parts.append(f"{stats['components']} components")
+        parts.append(_plural(int(stats["components"]), "component"))
     if result.route_files:
-        parts.append(f"{len(result.route_files)} routes")
+        parts.append(_plural(len(result.route_files), "route"))
     if stats.get("apiRoutes"):
-        parts.append(f"{stats['apiRoutes']} API routes")
+        parts.append(_plural(int(stats["apiRoutes"]), "API route"))
     return ", ".join(parts) + "."
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 def render_llms(result: AnalysisResult, options: ReportOptions, allow_trim: bool = True) -> str:
@@ -145,7 +152,8 @@ def render_llms(result: AnalysisResult, options: ReportOptions, allow_trim: bool
     stats = result.stats
     summary_bits = [
         f"- **Nuxt 4** directory layout (`pages/`, `composables/`, `server/` are auto-imported).",
-        f"- **{stats.get('fileCount', 0)} source files**, {stats.get('totalLines', 0)} lines (ignorable dirs already excluded).",
+        f"- **{_plural(int(stats.get('fileCount') or 0), 'source file')}**, "
+        f"{stats.get('totalLines', 0)} lines (ignorable dirs already excluded).",
     ]
     if stats.get("composables"):
         summary_bits.append("- Composables and components need no `import` — they are auto-imported.")
@@ -176,7 +184,7 @@ def render_llms(result: AnalysisResult, options: ReportOptions, allow_trim: bool
         if result.component_usage.get(n.rel) and n.kind != KIND_IGNORABLE
     ]
     used.sort(key=lambda n: (-len(result.component_usage[n.rel]), -n.score, n.rel))
-    if used:
+    if used and options.max_usage > 0:
         out.append("## Component / composable usage")
         out.append("")
         for node in used[: options.max_usage]:
@@ -205,20 +213,19 @@ def render_llms(result: AnalysisResult, options: ReportOptions, allow_trim: bool
         }
     )
     builtin = [".nuxt/", "node_modules/", ".output/", "dist/", "coverage/"]
-    out.append("## Ignore (do not read, waste of context)")
-    out.append("")
-    out.append("- " + ", ".join(builtin + [d for d in ignorable_dirs if d not in builtin]))
     unused = unused_entries(result, options.max_unused)
-    if unused:
-        out.append(
-            "- Unreferenced (no importer, no template usage — delete rather than extend): "
-            + ", ".join(_match_rel(n.rel) for n in unused)
-        )
-    out.append("")
+    if options.ignore_list:
+        out.append("## Ignore (do not read, waste of context)")
+        out.append("")
+        out.append("- " + ", ".join(builtin + [d for d in ignorable_dirs if d not in builtin]))
+        if unused:
+            out.append(
+                "- Unreferenced (no importer, no template usage — delete rather than extend): "
+                + ", ".join(_match_rel(n.rel) for n in unused)
+            )
+        out.append("")
 
     # 5. Conventions
-    out.append("## Conventions")
-    out.append("")
     conventions = [
         "Auto-imports are on: do not add `import { ref } from 'vue'` style imports for Nuxt/Vue APIs.",
         "Prefer `<script setup lang=\"ts\">` in components; keep one component per file.",
@@ -229,8 +236,11 @@ def render_llms(result: AnalysisResult, options: ReportOptions, allow_trim: bool
         conventions.append("Styling is Tailwind utility classes; avoid new CSS files.")
     if stats.get("hasI18n"):
         conventions.append("All UI strings go through `$t()` / `useI18n()`.")
-    out.extend(f"- {c}" for c in conventions)
-    out.append("")
+    if options.conventions:
+        out.append("## Conventions")
+        out.append("")
+        out.extend(f"- {c}" for c in conventions)
+        out.append("")
 
     # 6. Structure
     if options.structure:
@@ -265,17 +275,19 @@ def render_llms(result: AnalysisResult, options: ReportOptions, allow_trim: bool
 def _trim_to_budget(result: AnalysisResult, options: ReportOptions, budget: int) -> str:
     """Progressively drop the least useful sections until the budget fits."""
     text = ""
-    for shrink in range(0, 6):
+    for shrink in range(0, 7):
         opts = ReportOptions(
             title=options.title,
             summary=options.summary,
-            max_core=max(6, options.max_core // (2**shrink)),
+            max_core=max(3, options.max_core // (2**shrink)),
             max_usage=max(0, options.max_usage // (2**shrink)),
             max_unused=max(0, options.max_unused // (2**shrink)),
             structure=options.structure and shrink < 3,
             route_list=options.route_list and shrink < 4,
             dead_code=options.dead_code,
             token_estimate=False,
+            conventions=options.conventions and shrink < 5,
+            ignore_list=options.ignore_list and shrink < 6,
             max_tokens=0,
         )
         text = render_llms(result, opts, allow_trim=False)

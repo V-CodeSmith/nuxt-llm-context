@@ -145,9 +145,26 @@ class Rule:
         return bool(self.regex.match(rel))
 
 
+def _static_prefix(pattern: str) -> str:
+    """Literal directory prefix of a glob, used to decide whether a whole
+    directory can be pruned without hiding a re-included file inside it."""
+    raw = pattern[1:] if pattern.startswith("!") else pattern
+    cut = len(raw)
+    for marker in ("*", "?", "[", "{"):
+        found = raw.find(marker)
+        if found != -1:
+            cut = min(cut, found)
+    prefix = raw[:cut]
+    if "/" in prefix:
+        return prefix.rsplit("/", 1)[0] + "/"
+    return ""
+
+
 @dataclass
 class RuleSet:
-    exclude: List[Rule] = field(default_factory=list)
+    # Ordered ignore rules; the last matching rule wins, and a `!` rule
+    # re-includes what an earlier one excluded (gitignore semantics).
+    rules: List[Rule] = field(default_factory=list)
     include: List[Rule] = field(default_factory=list)
 
     @classmethod
@@ -160,6 +177,11 @@ class RuleSet:
         use_llmignore: bool = True,
     ) -> "RuleSet":
         rules: List[Rule] = []
+        # Built-ins first so a project can override any of them on purpose.
+        for raw in list(extra_excludes) + DEFAULT_EXCLUDES:
+            rule = Rule.parse(raw)
+            if rule:
+                rules.append(rule)
         if use_llmignore:
             llmignore = os.path.join(root, ".llmignore")
             if os.path.isfile(llmignore):
@@ -168,16 +190,32 @@ class RuleSet:
                         rule = Rule.parse(line)
                         if rule:
                             rules.append(rule)
-        for raw in list(exclude) + list(extra_excludes) + DEFAULT_EXCLUDES:
+        for raw in exclude:
             rule = Rule.parse(raw)
             if rule:
                 rules.append(rule)
         include_rules = [r for r in (Rule.parse(p) for p in include) if r]
-        return cls(exclude=[r for r in rules if not r.negated], include=include_rules)
+        return cls(rules=rules, include=include_rules)
+
+    @property
+    def exclude(self) -> List[Rule]:
+        """Back-compat: the non-negated rules, in order."""
+        return [r for r in self.rules if not r.negated]
 
     def is_excluded(self, rel: str) -> bool:
-        for rule in self.exclude:
+        excluded = False
+        for rule in self.rules:
             if rule.matches(rel):
+                excluded = not rule.negated
+        return excluded
+
+    def may_reinclude_under(self, rel_dir: str) -> bool:
+        """True when a `!` rule could match a file inside `rel_dir`."""
+        for rule in self.rules:
+            if not rule.negated:
+                continue
+            prefix = _static_prefix(rule.raw)
+            if not prefix or prefix.startswith(rel_dir) or rel_dir.startswith(prefix):
                 return True
         return False
 
@@ -226,9 +264,13 @@ def iter_project_files(
         rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
         rel_dir = "" if rel_dir == "." else rel_dir + "/"
 
-        # prune whole directories early - keeps node_modules traversal at zero
+        # Prune whole directories early - keeps node_modules traversal at zero.
+        # A directory that holds a `!` re-include is still descended into.
         dirnames[:] = sorted(
-            d for d in dirnames if not rules.is_excluded(rel_dir + d + "/")
+            d
+            for d in dirnames
+            if not rules.is_excluded(rel_dir + d + "/")
+            or rules.may_reinclude_under(rel_dir + d + "/")
         )
 
         for name in sorted(filenames):

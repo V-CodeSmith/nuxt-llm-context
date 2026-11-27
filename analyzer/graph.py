@@ -8,6 +8,7 @@ Pipeline:
 
 from __future__ import annotations
 
+import json
 import os
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -132,6 +133,8 @@ def classify(rel: str) -> Tuple[str, str]:
         return rel.split("/", 1)[0], "config"
     if rel in {"app.vue", "app.ts", "app.js"}:
         return "app", "entry"
+    if os.path.basename(rel) == "error.vue":
+        return "app", "error"
     top = rel.split("/", 1)[0]
     if top in GRAPH_DIRS or top in {"components", "server", "public", "assets"}:
         role = {
@@ -192,6 +195,14 @@ def analyze_files(root: str, files: List[SourceFile]) -> AnalysisResult:
     nodes: Dict[str, Node] = {}
     for f in files:
         kind_dir, role = classify(f.rel)
+        basename = os.path.basename(f.rel)
+        # Nuxt auto-registers plugins, middleware, modules and the error page:
+        # nothing imports them, so they are entry points rather than dead code.
+        auto_entry = (
+            role in {"plugin", "middleware", "module"}
+            or basename in parse.ENTRY_FILES
+            or f.rel.startswith("server/middleware/")
+        )
         nodes[f.rel] = Node(
             rel=f.rel,
             size=f.size,
@@ -199,7 +210,7 @@ def analyze_files(root: str, files: List[SourceFile]) -> AnalysisResult:
             analysis=analyses[f.rel],
             kind_dir=kind_dir,
             role=role,
-            is_entry=role in {"entry", "config", "module"},
+            is_entry=role in {"entry", "config", "module"} or auto_entry,
             is_config=role == "config",
             is_route=role in {"page", "layout"},
         )
@@ -318,10 +329,18 @@ def analyze_files(root: str, files: List[SourceFile]) -> AnalysisResult:
     dead_code.sort()
     route_files = sorted(rel for rel, n in nodes.items() if n.is_route and n.role == "page")
 
+    deps = _package_deps(root)
+    tailwind = bool(
+        deps & {"tailwindcss", "@nuxtjs/tailwindcss", "@tailwindcss/vite", "@tailwindcss/nuxt", "@tailwindcss/postcss"}
+    ) or any(
+        os.path.isfile(os.path.join(root, name))
+        for name in ("tailwind.config.ts", "tailwind.config.js", "tailwind.config.mjs", "tailwind.config.cjs")
+    )
+
     stats: Dict[str, object] = {
         "fileCount": len(files),
         "totalLines": sum(f.lines for f in files),
-        "tailwind": any(n.analysis.has_tailwind for n in nodes.values()),
+        "tailwind": tailwind,
         "moduleCount": sum(1 for n in nodes.values() if n.kind_dir == "modules"),
         "apiRoutes": sum(1 for n in nodes.values() if n.role == "api"),
         "locales": sorted({os.path.basename(n.rel) for n in nodes.values() if "/locales/" in n.rel}),
@@ -343,6 +362,22 @@ def analyze_files(root: str, files: List[SourceFile]) -> AnalysisResult:
         reachable=reachable,
         stats=stats,
     )
+
+
+def _package_deps(root: str) -> Set[str]:
+    """Dependency names from package.json, used for framework detection."""
+    path = os.path.join(root, "package.json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            pkg = json.load(fh)
+    except (OSError, ValueError):
+        return set()
+    deps: Set[str] = set()
+    for key in ("dependencies", "devDependencies"):
+        section = pkg.get(key)
+        if isinstance(section, dict):
+            deps.update(section.keys())
+    return deps
 
 
 def structure_lines(result: AnalysisResult, max_files: int = 80) -> List[str]:
