@@ -1,0 +1,68 @@
+{
+  "name": "@yourscope/nuxt-llm-context",
+  "version": "0.1.0",
+  "description": "Generate a compressed llms.txt repo map for Nuxt projects so AI coding assistants read the right files.",
+  "keywords": [
+    "nuxt",
+    "nuxt-module",
+    "llms.txt",
+    "llm",
+    "ai",
+    "context",
+    "cursor",
+    "copilot"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "bin": {
+    "nuxt-llm-context": "bin/cli.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "analyzer",
+    "scripts/ensure-python.mjs",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/module.d.mts",
+      "import": "./dist/module.mjs"
+    },
+    "./core": {
+      "types": "./dist/core/index.d.mts",
+      "import": "./dist/core/index.mjs"
+    }
+  },
+  "main": "./dist/module.mjs",
+  "types": "./dist/module.d.mts",
+  "scripts": {
+    "build": "unbuild",
+    "dev": "nuxi dev playground",
+    "dev:prepare": "nuxi prepare playground",
+    "playground": "npm run build && nuxi dev playground",
+    "test:analyzer": "node scripts/run-python-tests.mjs",
+    "test": "vitest run && npm run test:analyzer",
+    "typecheck": "tsc --noEmit",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@nuxt/kit": "^4.7.0",
+    "jiti": "^2.7.0"
+  },
+  "peerDependencies": {
+    "nuxt": "^3.13.0 || ^4.0.0"
+  },
+  "devDependencies": {
+    "@pinia/nuxt": "^1.0.3",
+    "@types/node": "^22.19.15",
+    "nuxt": "^4.7.0",
+    "pinia": "^4.1.0",
+    "typescript": "^5.9.0",
+    "unbuild": "^3.6.1",
+    "vitest": "^5.1.2"
+  }
+}

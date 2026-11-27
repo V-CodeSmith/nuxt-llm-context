@@ -1,0 +1,11 @@
+# Paths nuxt-llm-context must never read (gitignore syntax).
+# node_modules, .nuxt, .output, tests and binaries are ignored automatically.
+
+# Generated build output
+dist/
+
+# Large fixtures and snapshots
+analyzer/tests/fixtures/
+
+# Playground demo data
+playground/.nuxt/
